@@ -1,0 +1,31 @@
+# Setup: SAHI (fixed 640x640 tile grid)
+# Output is written per model under results/<setup>/<model>/ and the CSV label
+# is <SETUP>_<MODEL>. The setup name comes from dataset.output_path.
+
+dataset:
+  input_path: ./dataset/all
+  output_path: ./dataset/sahi
+
+slicing:
+  mode: sahi
+  tile_size: [640, 640]
+  overlap_ratio: 0.15
+
+crossfolds:
+  n_folds: 5
+  seed: 42
+  ioa_threshold: 0.4
+  split_strategy: kfold_holdout
+  val_ratio: 0.15
+  empty_tile_ratio: 0.08
+
+inference:
+  suppression: nms
+  conf_threshold: 0.5
+  iou_threshold: 0.5
+  batch_size: 32
+
+# Models to evaluate. The name is free-form: its prefix defines the engine
+# (YOLO* -> Ultralytics YOLO, FASTER -> faster_rcnn, DETR -> detr) and also the
+# weights folder name under pesos/<setup>/model_checkpoints/fold_N/<model>/.
+models: [DETR, Faster, YOLOV8N]

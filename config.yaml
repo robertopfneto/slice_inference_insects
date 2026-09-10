@@ -1,0 +1,46 @@
+# ============================================================================
+#  Evaluation setup index.
+#
+#  Each setup points to a configs/<setup>.yaml file containing the
+#  configuration blocks (dataset, slicing, crossfolds, inference) and the list
+#  of models to evaluate.
+#
+#  Fixed output contract: evaluation writes per-model visualizations to
+#    results/<setup>/<model>/fold_N/
+#  and the CSV label is <SETUP>_<MODEL> (for example ASAHI_RECT_YOLOV8L).
+#  The <setup> name comes from the basename of dataset.output_path.
+#
+#  To evaluate another model, edit 'models' in the corresponding
+#  configs/<setup>.yaml file (for example models: [YOLOV8L]). Do not create a
+#  new setup per model.
+#
+#  setups_to_run selects which slicing setups are executed.
+# ============================================================================
+
+paths:
+  source_dataset: ./dataset/all
+  generated_datasets: ./output
+  models: ./models
+  results: ./results
+
+# Slicing setups (the 'name' field below) to run in geraResultados.py.
+setups_to_run:
+  - sahi
+  - asahi
+  - asahi_rect
+  - all_640
+  - all_640_letterbox
+
+# Catalog of available slicing setups. Add new entries here and add a matching
+# file under configs/.
+setups:
+  - name: sahi
+    config: configs/sahi.yaml
+  - name: asahi
+    config: configs/asahi.yaml
+  - name: asahi_rect
+    config: configs/asahi_rect.yaml
+  - name: all_640
+    config: configs/all_640.yaml
+  - name: all_640_letterbox
+    config: configs/all_640_letterbox.yaml

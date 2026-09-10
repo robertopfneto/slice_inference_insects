@@ -1,0 +1,8 @@
+dataset/*
+output
+*/__pycache__
+__pycache__
+testes
+scripts
+agents
+src/train/yolo26n.pt
