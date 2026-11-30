@@ -15,6 +15,9 @@ class SlicingConfig:
     slicing_mode: str
     tile_size: Tuple[int, int]
     overlap_ratio: float
+    # Only for slicing_mode "none": how every split is resized to tile_size.
+    # "direct" stretches to tile_size; "letterbox" keeps aspect ratio and pads.
+    resize: str | None = None
 
     def __post_init__(self):
         assert 0.0 <= self.overlap_ratio < 1.0, (

@@ -129,6 +129,8 @@ def _print_process_preview(proc: ProcessConfig) -> float:
     print(f"    mode          {s.slicing_mode}")
     print(f"    tile_size     {s.tile_size[0]}×{s.tile_size[1]} px")
     print(f"    overlap       {s.overlap_ratio * 100:.0f}%")
+    if s.resize:
+        print(f"    resize        {s.resize} (all splits)")
 
     print(f"\n  Folds")
     print(f"    n_folds       {cf.n_folds}")
@@ -244,6 +246,7 @@ def _run_process(proc: ProcessConfig):
         slicing_mode=s.slicing_mode,
         tile_size=s.tile_size,
         overlap_ratio=s.overlap_ratio,
+        resize=s.resize,
     )
     validator = AsahiKFoldValidator(
         dataset_path=d.input_path,

@@ -9,41 +9,42 @@ from config.config_loader import ConfigLoader
 
 pytestmark = pytest.mark.integration
 
-_ARCH_DIRS = ("yolo", "faster_rcnn", "detr")
 _IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
 
 
 def _configured_folds():
     loader = ConfigLoader("config.yaml")
     return [
-        (
-            process.slicing.slicing_mode,
-            fold,
-            process.dataset.output_path,
-            loader.paths.models,
-        )
+        (process.output_name, fold, process.dataset.output_path, loader.paths.models)
         for process in loader.processes
         for fold in range(1, process.crossfolds.n_folds + 1)
     ]
 
 
+def _configured_models():
+    loader = ConfigLoader("config.yaml")
+    return [
+        (process.output_name, fold, loader.paths.models, model)
+        for process in loader.processes
+        for fold in range(1, process.crossfolds.n_folds + 1)
+        for model in process.models
+    ]
+
+
 _FOLDS = _configured_folds()
-_MODELS = [item + (arch,) for item in _FOLDS for arch in _ARCH_DIRS]
+_MODELS = _configured_models()
 
 
-@pytest.mark.parametrize("mode,fold,output_root,models_root,arch", _MODELS)
-def test_checkpoint_manifest_and_file_exist(mode, fold, output_root, models_root, arch):
-    manifest_path = os.path.join(
-        models_root, mode, f"fold_{fold}", arch, "manifest.json"
-    )
-    assert os.path.isfile(manifest_path), f"Missing manifest: {manifest_path}"
-    with open(manifest_path, encoding="utf-8") as f:
-        checkpoint = json.load(f).get("checkpoint")
-    assert checkpoint and os.path.isfile(checkpoint), f"Missing checkpoint: {checkpoint}"
+@pytest.mark.parametrize("setup,fold,models_root,model", _MODELS)
+def test_checkpoint_manifest_and_file_exist(setup, fold, models_root, model):
+    """Same lookup geraResultados.py uses: models/<setup>/fold_N/<MODEL>/manifest.json."""
+    from geraResultados import canonical_result_model_name, resolve_checkpoint
+
+    resolve_checkpoint(models_root, setup, fold, canonical_result_model_name(model))
 
 
-@pytest.mark.parametrize("mode,fold,output_root,models_root", _FOLDS)
-def test_generated_test_split_is_consistent(mode, fold, output_root, models_root):
+@pytest.mark.parametrize("setup,fold,output_root,models_root", _FOLDS)
+def test_generated_test_split_is_consistent(setup, fold, output_root, models_root):
     test_dir = os.path.join(output_root, f"fold_{fold}", "test")
     images_dir = os.path.join(test_dir, "images")
     labels_dir = os.path.join(test_dir, "labels")

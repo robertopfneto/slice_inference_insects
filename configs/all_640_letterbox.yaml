@@ -8,6 +8,7 @@ slicing:
   mode: none
   tile_size: [640, 640]
   overlap_ratio: 0.0
+  resize: letterbox   # every split (train/val/test) becomes a 640x640 letterbox image
 
 crossfolds:
   n_folds: 5

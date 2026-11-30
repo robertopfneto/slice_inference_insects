@@ -14,6 +14,7 @@ from config.settings import (
 
 _VALID_SLICING_MODES = ("sahi", "asahi", "asahi_rect", "none")
 _VALID_SUPPRESSIONS = ("nms", "bws", "nms_ioa", "wbf", "cluster_diou_nms")
+_VALID_RESIZES = ("direct", "letterbox")
 
 # Model name prefix -> evaluation engine / manifest arch dir.
 # The model name in a setup ('models: [...]') is free-form; its prefix decides
@@ -63,7 +64,7 @@ class ConfigLoader:
 
     Each configs/<crop>.yaml holds:
         dataset:   { input_path, output_path }   # output_path names the crop
-        slicing:   { mode, tile_size, overlap_ratio }
+        slicing:   { mode, tile_size, overlap_ratio, resize }  # resize: mode none only
         crossfolds:{ ... }
         inference: { ... }
         models:    [YOLOV8N, FASTER, DETR, ...]
@@ -153,6 +154,7 @@ class ConfigLoader:
             slicing_mode=s.get("mode", "sahi"),
             tile_size=tuple(s.get("tile_size", [640, 640])),
             overlap_ratio=s.get("overlap_ratio", 0.2),
+            resize=s.get("resize"),
         )
 
         cf = raw.get("crossfolds", {})
@@ -207,6 +209,15 @@ class ConfigLoader:
             raise ValueError(
                 f"[process {idx}] slicing.tile_size must be [w, h] with positive values, "
                 f"got {s.tile_size}"
+            )
+        if s.slicing_mode == "none" and s.resize not in _VALID_RESIZES:
+            raise ValueError(
+                f"[process {idx}] slicing.resize must be one of {_VALID_RESIZES} "
+                f"when slicing.mode is 'none', got {s.resize!r}"
+            )
+        if s.slicing_mode != "none" and s.resize is not None:
+            raise ValueError(
+                f"[process {idx}] slicing.resize is only valid with slicing.mode 'none'"
             )
         if s.slicing_mode != "none" and not (0.0 < s.overlap_ratio < 1.0):
             raise ValueError(
