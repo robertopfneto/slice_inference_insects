@@ -6,7 +6,7 @@ criado_em: 2026-11-30
 autor: "Claude Code (a pedido de robertopfneto)"
 aprovado_por: ""
 aprovado_em: ""
-registros: [REG-0002, REG-0003, REG-0004]
+registros: [REG-0002, REG-0003, REG-0004, REG-0005]
 substituido_por: ""
 ---
 
@@ -30,8 +30,10 @@ Tomadas pelo responsável em 2026-11-30 (REG-0002):
 - `all_640` = resize direto e `all_640_letterbox` = letterbox, ambos gerados pelo `main.py` (REG-0004).
 - `scripts/`, `dashboards/` e `src/train/train.py` removidos ou descitados (REG-0004).
 
+- A14 corrigido no treino: nome da variante a partir do peso, mesma pasta para pesos e manifest (REG-0005).
+
 Em aberto:
-1. Como corrigir A14 (manifests): opções descritas na resposta do agente de 2026-11-30.
+1. A15: `src/dataset_contract.py` do compara nunca foi versionado; trazer o original da máquina de treino.
 
 ## Alternativas consideradas
 | Alternativa | Prós | Contras | Decisão |
@@ -45,7 +47,8 @@ Em aberto:
 - [x] 3. (A4) Trocar `image_path` por `image_name` no exemplo da API.
 - [x] 4. (A5) Documentar `PYTHONPATH=src` ou `./run.sh`.
 - [x] 5. (A6) Declarar `scipy` em `requirements.txt` e documentar os pacotes R.
-- [ ] 6. (A7, A14) Unificar o layout dos manifests: o compara grava `<arch>/` e o avaliador lê `<MODELO>/`. Preflight alinhado ao avaliador (REG-0002). Falta fazer o compara gravar no layout do avaliador, ou trazer o `link_pesos_checkpoints.py`. `src/train/train.py` removido (REG-0004).
+- [x] 6. (A7, A14) Layout dos manifests unificado: preflight (REG-0002), `src/train/train.py` removido (REG-0004), compara grava em `<MODELO>/` (REG-0005).
+- [ ] 10. (A15) Versionar `train_model/compara_detectores_torch/src/dataset_contract.py`.
 - [x] 7. (A8) Registrar o marcador `integration` e excluí-lo da execução padrão.
 - [x] 8. (A9) Ignorar `pesos/`, `models/`, `results/` e `*.pt`.
 - [x] 9. (A10, A11, A12, A13) Filtro do R, escopo da API, nome do diretório (REG-0002) e baselines (REG-0004).

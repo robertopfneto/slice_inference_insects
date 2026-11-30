@@ -30,9 +30,18 @@ SUPPORTED_MODELS = (
     "ViT",
 )
 
-EVALUATION_ARCH_DIR = {
-    "YOLOV8": "yolo",
-    "Faster": "faster_rcnn",
+# Modelos que o avaliador do repositório raiz (geraResultados.py) carrega.
+# O manifest de avaliação vai para <EVAL_MODELS_ROOT>/<setup>/<fold>/<nome>/,
+# com o mesmo <nome> listado em configs/<setup>.yaml (models: [...]).
+# YOLO: o nome vem do peso inicial (yolov8n.pt -> YOLOV8N), para que variantes
+# treinadas no mesmo setup não dividam pasta de pesos nem manifest.
+YOLO_WEIGHTS_ENV = {
+    "YOLOV8": "YOLOV8_WEIGHTS",
+    "YOLOV11": "YOLOV11_WEIGHTS",
+    "YOLO26": "YOLO26_WEIGHTS",
+}
+EVALUATION_MODEL_NAMES = {
+    "Faster": "Faster",
     "Detr": "detr",
 }
 
@@ -54,6 +63,41 @@ MODEL_NAME_ALIASES = {
     "SMALL-VIT": "ViT",
     "YOLOS": "ViT",
 }
+
+
+def _yolo_default_weights(model: str) -> str:
+    import importlib
+
+    return importlib.import_module(f"Detectors.{model}.config").DEFAULT_WEIGHTS
+
+
+def checkpoint_name(model: str) -> str:
+    """Nome da pasta do modelo dentro de fold_dir.
+
+    YOLO usa a variante do peso inicial (<MODEL>_WEIGHTS, ex.: yolov8n.pt ->
+    YOLOV8N) ou <MODEL>_MODEL_NAME, se definido. Os demais usam o próprio nome.
+    """
+    if model not in YOLO_WEIGHTS_ENV:
+        return model
+    override = os.getenv(f"{model}_MODEL_NAME", "").strip()
+    if override:
+        name = override.upper()
+    else:
+        weights = os.getenv(YOLO_WEIGHTS_ENV[model]) or _yolo_default_weights(model)
+        name = Path(str(weights)).stem.upper()
+    if not name.startswith("YOLO"):
+        raise ValueError(
+            f"Nome de variante inválido '{name}' para {model}. "
+            f"Defina {model}_MODEL_NAME (ex.: YOLOV8N)."
+        )
+    return name
+
+
+def evaluation_model_name(model: str) -> str | None:
+    """Nome usado pelo avaliador (pasta do manifest), ou None se não avaliável."""
+    if model in YOLO_WEIGHTS_ENV:
+        return checkpoint_name(model)
+    return EVALUATION_MODEL_NAMES.get(model)
 
 
 def clear_dataset_cache(base_path: Path) -> None:
@@ -204,8 +248,10 @@ def _write_checkpoint_manifest(
         raise FileNotFoundError(f"Checkpoint esperado não encontrado: {checkpoint}")
 
     mode = _dataset_mode(dataset_root)
+    eval_name = evaluation_model_name(model)
     manifest = {
         "mode": mode,
+        "model_name": eval_name or checkpoint_name(model),
         "fold": _fold_number(fold),
         "fold_name": fold,
         "architecture": model,
@@ -218,15 +264,16 @@ def _write_checkpoint_manifest(
     }
 
     if os.getenv("WRITE_LOCAL_WEIGHT_MANIFESTS", "false").strip().lower() in {"1", "true", "yes"}:
-        local_manifest = Path(fold_dir) / model / "manifest.json"
+        local_manifest = Path(fold_dir) / checkpoint_name(model) / "manifest.json"
         local_manifest.parent.mkdir(parents=True, exist_ok=True)
         local_manifest.write_text(json.dumps(_json_safe(manifest), indent=2), encoding="utf-8")
 
-    arch_dir = EVALUATION_ARCH_DIR.get(model)
-    if arch_dir:
-        eval_manifest = _canonical_models_root() / mode / fold / arch_dir / "manifest.json"
-        eval_manifest.parent.mkdir(parents=True, exist_ok=True)
-        eval_manifest.write_text(json.dumps(_json_safe(manifest), indent=2), encoding="utf-8")
+    if eval_name is None:
+        print(f"[INFO] {model} não é avaliado por geraResultados.py; manifest de avaliação não gerado.", flush=True)
+        return
+    eval_manifest = _canonical_models_root() / mode / fold / eval_name / "manifest.json"
+    eval_manifest.parent.mkdir(parents=True, exist_ok=True)
+    eval_manifest.write_text(json.dumps(_json_safe(manifest), indent=2), encoding="utf-8")
 
 
 def register_training_params(model: str, fold: str, root: str, mode: str, model_path: str | None) -> None:
@@ -283,7 +330,7 @@ def resetar_pasta(caminho):
 
 # Função que ira verificar qual modelo sera utilizado para o treinamento
 def train_model(model,fold,fold_dir,ROOT_DATA_DIR):
-    check_save_path = os.path.join(fold_dir, model)
+    check_save_path = os.path.join(fold_dir, checkpoint_name(model))
     print(f"[PIPELINE] train_model: model={model} fold={fold}", flush=True)
     print(f"[PIPELINE]   check_save_path={check_save_path} exists={os.path.exists(check_save_path)}", flush=True)
     print(f"[PIPELINE]   CONTINUE={CONTINUE}", flush=True)
@@ -309,75 +356,71 @@ def train_model(model,fold,fold_dir,ROOT_DATA_DIR):
     if model == 'YOLOV8':
         from Detectors.YOLOV8.RunYOLOV8 import runYOLOV8
         runYOLOV8(fold,fold_dir,ROOT_DATA_DIR)
-        model_path = os.path.join(fold_dir,model,'train','weights','best.pt')
 
     elif model == 'YOLO26':
         from Detectors.YOLO26.RunYOLO26 import runYOLO26
         runYOLO26(fold, fold_dir, ROOT_DATA_DIR)
-        model_path = os.path.join(fold_dir, model, 'train', 'weights', 'best.pt')
 
     elif model == 'Faster':
         from Detectors.FasterRCNN.runFaster import runFaster
         print(f"[PIPELINE]   → runFaster iniciado", flush=True)
         runFaster(fold,fold_dir,ROOT_DATA_DIR)
-        model_path = os.path.join(fold_dir,model,'best.pth')
-        print(f"[PIPELINE]   → runFaster concluído, model_path={model_path} exists={os.path.exists(model_path)}", flush=True)
+        print(f"[PIPELINE]   → runFaster concluído, model_path={test_model(model, fold_dir)}", flush=True)
     
     elif model == 'YOLOV5_TPH':
         from Detectors.YOLOV5_TPH.RunYOLOV5TPH import runYOLOV5TPH
         runYOLOV5TPH(fold, fold_dir, ROOT_DATA_DIR)
-        model_path = os.path.join(fold_dir, model, 'train', 'weights', 'best.pt')
 
     elif model == 'YOLOV11':
         from Detectors.YOLOV11.RunYOLOV11 import runYOLOV11
         runYOLOV11(fold, fold_dir, ROOT_DATA_DIR)
-        model_path = os.path.join(fold_dir, model, 'train', 'weights', 'best.pt')
 
     elif model == 'RetinaNet':
         from Detectors.RetinaNet.RunRetinaNet import runRetinaNet
         runRetinaNet(fold, fold_dir, ROOT_DATA_DIR)
-        model_path = os.path.join(fold_dir, model, 'best.pth')
 
     elif model == 'Detr':
         from Detectors.Detr.runDetr import runDetr
         print(f"[PIPELINE]   → runDetr iniciado", flush=True)
         runDetr(fold,fold_dir,ROOT_DATA_DIR)
-        model_path = os.path.join(fold_dir,model,'training','best_model.pth')
-        print(f"[PIPELINE]   → runDetr concluído, model_path={model_path} exists={os.path.exists(model_path)}", flush=True)
+        print(f"[PIPELINE]   → runDetr concluído, model_path={test_model(model, fold_dir)}", flush=True)
 
     elif model == 'SSDLite':
         from Detectors.SSDLite.RunSSDLite import runSSDLite
         runSSDLite(fold, fold_dir, ROOT_DATA_DIR)
-        model_path = os.path.join(fold_dir, model, 'best.pth')
 
     elif model == 'ViT':
         from Detectors.ViT.RunViT import runViT
         runViT(fold, fold_dir, ROOT_DATA_DIR)
-        model_path = os.path.join(fold_dir, model, 'best.pth')
 
-    return model_path
+    # Os runners gravam em fold_dir/<model>; variantes YOLO vão para fold_dir/<variante>.
+    runner_dir = os.path.join(fold_dir, model)
+    if check_save_path != runner_dir and os.path.isdir(runner_dir):
+        shutil.move(runner_dir, check_save_path)
+    return test_model(model, fold_dir)
 # Função que server para selecionar os modelos que ja foram treinados
 def test_model(model,fold_dir):
+    ckpt = checkpoint_name(model)
     if model == 'YOLOV8':
-        model_path = os.path.join(fold_dir,model,'train','weights','best.pt')
+        model_path = os.path.join(fold_dir, ckpt,'train','weights','best.pt')
     elif model == 'YOLO26':
-        model_path = os.path.join(fold_dir,model,'train','weights','best.pt')
+        model_path = os.path.join(fold_dir, ckpt,'train','weights','best.pt')
     elif model == 'YOLOV11':
-        model_path = os.path.join(fold_dir,model,'train','weights','best.pt')
+        model_path = os.path.join(fold_dir, ckpt,'train','weights','best.pt')
     elif model == 'Faster':
-        model_path = os.path.join(fold_dir,model,'best.pth')
+        model_path = os.path.join(fold_dir, ckpt,'best.pth')
     elif model == 'YOLOV5_TPH':
-        model_path = os.path.join(fold_dir, model, 'train', 'weights', 'best.pt')
+        model_path = os.path.join(fold_dir, ckpt, 'train', 'weights', 'best.pt')
     elif model == 'RetinaNet':
-        model_path = os.path.join(fold_dir, model, 'best.pth')
+        model_path = os.path.join(fold_dir, ckpt, 'best.pth')
     elif model == 'Detr':
-        model_path = os.path.join(fold_dir,model,'training','best_model.pth')
+        model_path = os.path.join(fold_dir, ckpt,'training','best_model.pth')
     elif model == 'SSDLite':
-        model_path = os.path.join(fold_dir, model, 'best.pth')
+        model_path = os.path.join(fold_dir, ckpt, 'best.pth')
     elif model == 'ViT':
-        model_path = os.path.join(fold_dir, model, 'best.pth')
+        model_path = os.path.join(fold_dir, ckpt, 'best.pth')
     else:
-        model_path = os.path.join(fold_dir,model,'latest.pth')
+        model_path = os.path.join(fold_dir, ckpt,'latest.pth')
     return model_path
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -462,7 +505,7 @@ def _training_history_key(dataset_root: str | Path, model: str) -> tuple[str, st
 
 
 def _training_will_skip(model: str, fold_dir: str) -> bool:
-    check_save_path = os.path.join(fold_dir, model)
+    check_save_path = os.path.join(fold_dir, checkpoint_name(model))
     if not CONTINUE or not os.path.exists(check_save_path):
         return False
     return os.path.exists(test_model(model, fold_dir))

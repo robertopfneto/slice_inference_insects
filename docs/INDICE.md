@@ -57,7 +57,7 @@ A ligação é feita pelo trailer. Em *squash merge*, preserve os trailers na me
 
 | ID | Título | Status | Registros |
 |---|---|---|---|
-| [PLAN-0001](implementacoes/PLAN-0001-alinhar-readme-e-codigo.md) | Alinhar README, dependências e código | em-andamento | REG-0002 a REG-0004 |
+| [PLAN-0001](implementacoes/PLAN-0001-alinhar-readme-e-codigo.md) | Alinhar README, dependências e código | em-andamento | REG-0002 a REG-0005 |
 
 ### Registros
 
@@ -67,3 +67,4 @@ A ligação é feita pelo trailer. Em *squash merge*, preserve os trailers na me
 | [REG-0002](registros/REG-0002-alinhamento-fluxo-experimental.md) | 2026-11-30 | Alinhamento inicial ao fluxo experimental | PLAN-0001 |
 | [REG-0003](registros/REG-0003-unificar-compara-detectores.md) | 2026-11-30 | Unificar compara_detectores_torch no repositório | PLAN-0001 |
 | [REG-0004](registros/REG-0004-baselines-e-limpeza.md) | 2026-11-30 | Baselines all_640 no main.py e remoção de código e citações órfãs | PLAN-0001 |
+| [REG-0005](registros/REG-0005-manifests-treino-avaliacao.md) | 2026-11-30 | Treino grava pesos e manifests no layout do avaliador | PLAN-0001 |

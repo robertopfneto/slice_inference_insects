@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import builtins
+import json
 import os
 import sys
 from pathlib import Path
@@ -66,6 +67,8 @@ def main_mod(tmp_path_factory):
 
     with (
         patch.dict("sys.modules", {
+            # src/dataset_contract.py não está versionado (ver docs/registros/REG-0005).
+            "dataset_contract":         MagicMock(),
             "ResultsDetections":        rd_mock,
             "ResultsDetectionsbyclass": rdc_mock,
             **detector_mocks,
@@ -82,6 +85,16 @@ def main_mod(tmp_path_factory):
 
     yield m
     sys.modules.pop("main", None)
+
+
+@pytest.fixture(autouse=True)
+def _default_yolo_weights(monkeypatch):
+    """Fixa os pesos YOLO padrão sem importar Detectors.<MODEL>.config."""
+    monkeypatch.setenv("YOLOV8_WEIGHTS", "yolov8n.pt")
+    monkeypatch.setenv("YOLOV11_WEIGHTS", "yolo11s.pt")
+    monkeypatch.setenv("YOLO26_WEIGHTS", "yolo26n.pt")
+    for model in ("YOLOV8", "YOLOV11", "YOLO26"):
+        monkeypatch.delenv(f"{model}_MODEL_NAME", raising=False)
 
 
 # ── TestNormalizeModelName ─────────────────────────────────────────────────────
@@ -174,7 +187,7 @@ class TestTrainModelDispatch:
         assert result.endswith(expected_suffix)
 
     def test_existing_checkpoint_removed_before_retrain(self, main_mod, tmp_path):
-        checkpoint_dir = tmp_path / "YOLOV8"
+        checkpoint_dir = tmp_path / "YOLOV8N"
         checkpoint_dir.mkdir()
 
         mock_runner = MagicMock()
@@ -187,23 +200,93 @@ class TestTrainModelDispatch:
         mock_rm.assert_called_once_with(str(checkpoint_dir))
 
 
+class TestCheckpointNames:
+    @pytest.mark.parametrize("model,weights,expected", [
+        ("YOLOV8", "yolov8n.pt", "YOLOV8N"),
+        ("YOLOV8", "/pesos/base/yolov8l.pt", "YOLOV8L"),
+        ("YOLOV11", "yolo11s.pt", "YOLO11S"),
+        ("YOLO26", "yolo26n.pt", "YOLO26N"),
+    ])
+    def test_yolo_variant_comes_from_weights(self, main_mod, monkeypatch, model, weights, expected):
+        monkeypatch.setenv(f"{model}_WEIGHTS", weights)
+        assert main_mod.checkpoint_name(model) == expected
+        assert main_mod.evaluation_model_name(model) == expected
+
+    def test_model_name_override(self, main_mod, monkeypatch):
+        monkeypatch.setenv("YOLOV8_WEIGHTS", "/runs/best.pt")
+        monkeypatch.setenv("YOLOV8_MODEL_NAME", "yolov8m")
+        assert main_mod.checkpoint_name("YOLOV8") == "YOLOV8M"
+
+    def test_unrecognizable_variant_raises(self, main_mod, monkeypatch):
+        monkeypatch.setenv("YOLOV8_WEIGHTS", "/runs/best.pt")
+        with pytest.raises(ValueError, match="YOLOV8_MODEL_NAME"):
+            main_mod.checkpoint_name("YOLOV8")
+
+    @pytest.mark.parametrize("model,checkpoint,evaluation", [
+        ("Faster", "Faster", "Faster"),
+        ("Detr", "Detr", "detr"),
+        ("RetinaNet", "RetinaNet", None),
+    ])
+    def test_non_yolo_names(self, main_mod, model, checkpoint, evaluation):
+        assert main_mod.checkpoint_name(model) == checkpoint
+        assert main_mod.evaluation_model_name(model) == evaluation
+
+    def test_train_moves_yolo_output_to_variant_folder(self, main_mod, tmp_path, monkeypatch):
+        monkeypatch.setenv("YOLOV8_WEIGHTS", "yolov8l.pt")
+
+        def fake_run(fold, fold_dir, root):
+            best = Path(fold_dir) / "YOLOV8" / "train" / "weights" / "best.pt"
+            best.parent.mkdir(parents=True)
+            best.write_bytes(b"weights")
+
+        runner = MagicMock()
+        runner.runYOLOV8.side_effect = fake_run
+        with patch.dict("sys.modules", {"Detectors.YOLOV8.RunYOLOV8": runner}):
+            result = main_mod.train_model("YOLOV8", "fold_1", str(tmp_path), str(tmp_path))
+
+        assert result == str(tmp_path / "YOLOV8L" / "train" / "weights" / "best.pt")
+        assert Path(result).is_file()
+        assert not (tmp_path / "YOLOV8").exists()
+
+
 class TestCheckpointManifest:
-    def test_writes_local_and_evaluation_manifests(self, main_mod, tmp_path, monkeypatch):
+    """O manifest de avaliação fica onde geraResultados.py procura:
+    models/<setup>/<fold>/<nome do modelo em configs/<setup>.yaml>/manifest.json."""
+
+    def _write(self, main_mod, tmp_path, monkeypatch, model, checkpoint_rel):
         dataset_root = tmp_path / "dataset" / "asahi_rect"
-        checkpoint = tmp_path / "model_checkpoints" / "fold_1" / "YOLOV8" / "train" / "weights" / "best.pt"
+        fold_dir = tmp_path / "model_checkpoints" / "fold_1"
+        checkpoint = fold_dir / checkpoint_rel
         checkpoint.parent.mkdir(parents=True)
         checkpoint.write_bytes(b"weights")
-        eval_models = tmp_path / "models"
-
-        monkeypatch.setenv("EVAL_MODELS_ROOT", str(eval_models))
-
+        monkeypatch.setenv("EVAL_MODELS_ROOT", str(tmp_path / "models"))
+        monkeypatch.setenv("WRITE_LOCAL_WEIGHT_MANIFESTS", "true")
         main_mod._write_checkpoint_manifest(
-            model="YOLOV8",
-            fold="fold_1",
-            dataset_root=str(dataset_root),
-            model_path=str(checkpoint),
-            fold_dir=str(tmp_path / "model_checkpoints" / "fold_1"),
+            model=model, fold="fold_1", dataset_root=str(dataset_root),
+            model_path=str(checkpoint), fold_dir=str(fold_dir),
         )
+        return tmp_path / "models" / "asahi_rect" / "fold_1", fold_dir, checkpoint
 
-        assert (tmp_path / "model_checkpoints" / "fold_1" / "YOLOV8" / "manifest.json").is_file()
-        assert (eval_models / "asahi_rect" / "fold_1" / "yolo" / "manifest.json").is_file()
+    @pytest.mark.parametrize("model,checkpoint_rel,eval_dir", [
+        ("YOLOV8", "YOLOV8N/train/weights/best.pt", "YOLOV8N"),
+        ("Faster", "Faster/best.pth", "Faster"),
+        ("Detr", "Detr/training/best_model.pth", "detr"),
+    ])
+    def test_writes_local_and_evaluation_manifests(
+        self, main_mod, tmp_path, monkeypatch, model, checkpoint_rel, eval_dir
+    ):
+        models_fold, fold_dir, checkpoint = self._write(
+            main_mod, tmp_path, monkeypatch, model, checkpoint_rel
+        )
+        local = fold_dir / checkpoint_rel.split("/")[0] / "manifest.json"
+        assert local.is_file()
+        manifest = json.loads((models_fold / eval_dir / "manifest.json").read_text())
+        assert manifest["checkpoint"] == str(checkpoint.resolve())
+        assert manifest["model_name"] == eval_dir
+        assert sorted(p.name for p in models_fold.iterdir()) == [eval_dir]
+
+    def test_model_without_evaluator_writes_no_evaluation_manifest(self, main_mod, tmp_path, monkeypatch):
+        models_fold, _, _ = self._write(
+            main_mod, tmp_path, monkeypatch, "RetinaNet", "RetinaNet/best.pth"
+        )
+        assert not models_fold.exists()

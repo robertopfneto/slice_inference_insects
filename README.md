@@ -52,7 +52,9 @@ Training contract with the rest of the pipeline:
 - `DATASET_ROOT` must point to `dataset/<setup>`, not `dataset/all`.
 - Training reads `fold_N/{train,val,test}` and `filesJSON/fold_N_<split>.json`.
 - Checkpoints are written under `pesos/<setup>/model_checkpoints/fold_N/<MODEL>/`.
-- Evaluation manifests are written under `models/<setup>/fold_N/<arch>/` (`yolo`, `faster_rcnn`, `detr`); `geraResultados.py` reads `models/<setup>/fold_N/<MODEL>/` (see "Training" below).
+- Evaluation manifests are written under `models/<setup>/fold_N/<MODEL>/manifest.json`, the folder `geraResultados.py` reads.
+
+Known gap: `train_model/compara_detectores_torch/src/dataset_contract.py` is imported by the training code but was never versioned upstream (hidden by its `dataset*` ignore rule). Training does not start until that file is added; see [PLAN-0001](docs/implementacoes/PLAN-0001-alinhar-readme-e-codigo.md).
 
 ## Source Dataset
 
@@ -171,19 +173,29 @@ Example training command:
 ```bash
 DATASET_ROOT=dataset/asahi_rect \
 MODEL_CHECKPOINTS_ROOT=pesos/asahi_rect/model_checkpoints \
-EVAL_MODELS_ROOT=models/asahi_rect \
+EVAL_MODELS_ROOT=models \
 MODELS_TO_RUN=YOLOV8,Faster,Detr \
 TILING_MODE=basic \
 python train_model/compara_detectores_torch/src/main.py
 ```
 
+`EVAL_MODELS_ROOT` is the root shared by all setups (`paths.models` in `config.yaml`); the setup folder is appended from `DATASET_ROOT`. Relative paths resolve from the repository root.
+
 The training module accepts model names such as `YOLOV8`, `YOLOV11`, `YOLO26`, `YOLOV5_TPH`, `Faster`, `RetinaNet`, `Detr`, `SSDLite`, and `ViT`.
 
-For multiple YOLO variants in the same setup, rename the raw weights folder after training to the model name used during evaluation, for example:
+Checkpoint and manifest folders use the name listed in `configs/<setup>.yaml` (`models: [...]`):
 
-```text
-pesos/asahi_rect/model_checkpoints/fold_N/YOLOV8N/
-pesos/asahi_rect/model_checkpoints/fold_N/YOLOV8L/
+| Trained model | Folder | Where the name comes from |
+|---|---|---|
+| `YOLOV8`, `YOLOV11`, `YOLO26` | `YOLOV8N`, `YOLOV8L`, `YOLO11S`, ... | initial weights (`YOLOV8_WEIGHTS=yolov8l.pt` -> `YOLOV8L`), or `<MODEL>_MODEL_NAME` |
+| `Faster` | `Faster` | fixed |
+| `Detr` | `Detr` (weights), `detr` (manifest) | fixed |
+
+Other detectors (`RetinaNet`, `SSDLite`, `ViT`, `YOLOV5_TPH`) are trained but get no evaluation manifest, because `geraResultados.py` cannot load them. Train two YOLO variants of the same setup in separate runs with different `YOLOV8_WEIGHTS`:
+
+```bash
+YOLOV8_WEIGHTS=yolov8n.pt MODELS_TO_RUN=YOLOV8 DATASET_ROOT=dataset/asahi_rect ... python train_model/compara_detectores_torch/src/main.py
+YOLOV8_WEIGHTS=yolov8l.pt MODELS_TO_RUN=YOLOV8 DATASET_ROOT=dataset/asahi_rect ... python train_model/compara_detectores_torch/src/main.py
 ```
 
 The evaluator resolves checkpoints through:
@@ -191,8 +203,6 @@ The evaluator resolves checkpoints through:
 ```text
 models/<setup>/fold_N/<MODEL>/manifest.json
 ```
-
-Known gap: training currently writes manifests to `models/<setup>/fold_N/{yolo,faster_rcnn,detr}/`, so YOLO and Faster manifests must be placed under the `<MODEL>` folder (for example `YOLOV8N`, `Faster`) before evaluation. Tracked in [PLAN-0001](docs/implementacoes/PLAN-0001-alinhar-readme-e-codigo.md), step 6.
 
 ## Evaluation
 

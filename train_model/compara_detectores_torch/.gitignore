@@ -24,7 +24,7 @@ events*
 *.cache
 wandb
 model_checkpoints/
-dataset*
+/dataset*
 results*
 runs
 .codex
