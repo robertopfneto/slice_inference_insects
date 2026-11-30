@@ -11,10 +11,23 @@ from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
 from ultralytics import YOLO
 
 _TRAIN_SRC_DIR = Path(__file__).resolve().parents[2] / "train_model" / "compara_detectores_torch" / "src"
-if str(_TRAIN_SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(_TRAIN_SRC_DIR))
 
-from Detectors.Detr.detection.detr.model import DETRModel
+
+def _load_detr_model_class():
+    """Import DETRModel from the compara_detectores_torch submodule on demand.
+
+    Kept lazy so YOLO and Faster R-CNN evaluation do not load the DETR training stack.
+    """
+    if str(_TRAIN_SRC_DIR) not in sys.path:
+        sys.path.insert(0, str(_TRAIN_SRC_DIR))
+    try:
+        from Detectors.Detr.detection.detr.model import DETRModel
+    except ImportError as exc:
+        raise ImportError(
+            f"DETR evaluation imports the training code at {_TRAIN_SRC_DIR}; "
+            "install its dependencies (train_model/compara_detectores_torch/Bibliotecas.yml)"
+        ) from exc
+    return DETRModel
 
 _IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _IMAGENET_STD  = np.array([0.229, 0.224, 0.225], dtype=np.float32)
@@ -205,6 +218,7 @@ class DetrInferenceEngine:
                 )
             num_classes = int(head.shape[0])
 
+        DETRModel = _load_detr_model_class()
         model = DETRModel(num_classes=int(num_classes), model="detr_resnet50")
         state = checkpoint.get("model_state_dict", checkpoint)
         state = {k.removeprefix("_orig_mod."): v for k, v in state.items()}

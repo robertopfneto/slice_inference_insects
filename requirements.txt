@@ -3,6 +3,7 @@ opencv-python
 fastapi[standard]
 Pillow
 pyyaml
+scipy
 ensemble-boxes
 torch
 torchvision

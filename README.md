@@ -14,67 +14,47 @@ evaluation manifests                      models/<setup>/fold_N/<model>/manifest
 evaluation and visualizations             python geraResultados.py
 ```
 
-This README is the canonical run guide for the repository. Local audits, AI notes, datasets, weights, manifests, and generated results are intentionally excluded from version control.
+This README is the canonical run guide for the repository. Change plans, change records, and AI usage (agent, model, prompts) are versioned under [`docs/`](docs/INDICE.md). Datasets, weights, manifests, and generated results are intentionally excluded from version control.
 
 ## What Goes In Git
 
-Keep source code, configuration, scripts, tests, `.gitmodules`, dependency files, and this README in the repository.
+Keep source code (including `train_model/`), configuration, scripts, tests, dependency files, `docs/`, and this README in the repository.
 
-Do not commit local datasets, model weights, generated manifests, experiment results, Zenodo audit material, AI notes, or the checked-out training submodule contents. Those paths are covered by `.gitignore`.
+Do not commit local datasets, model weights, generated manifests, experiment results, Zenodo audit material, or loose AI scratch notes. Those paths are covered by `.gitignore`. The training code under `train_model/compara_detectores_torch/` is versioned here.
 
 ## Installation
 
-Requires Python 3.10 or newer for the slicing/API pipeline.
+Requires Python 3.10 or newer for the slicing/evaluation pipeline.
 
 ```bash
-git clone --recurse-submodules <repo-url>
-cd slice_inference_api
-
-# If the repository was cloned without submodules:
-git submodule update --init --recursive
+git clone <repo-url>
+cd slice_inference_insects
 
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-The `train_model/compara_detectores_torch` submodule has its own dependencies for YOLO, Faster R-CNN, DETR, and other detectors. See that module before running training.
+The training code in `train_model/compara_detectores_torch/` has its own dependencies for YOLO, Faster R-CNN, DETR, and other detectors (conda environment in `train_model/compara_detectores_torch/Bibliotecas.yml`).
 
-## Training Repository Dependency
+## Training Code
 
-Detector training is not implemented directly in this repository. It depends on the external `compara_detectores_torch` project, included here as a Git submodule at:
+Detector training lives in this repository at:
 
 ```text
 train_model/compara_detectores_torch/
 ```
 
-Clone it together with this repository:
+It was copied from <https://github.com/Inovisao/compara_detectores_torch> (branch `slice_api_moule`, commit `d8d5e36`) and is now maintained here, without a submodule, so changes to slicing, training, and evaluation can be made and versioned together. Origin details: [`train_model/compara_detectores_torch/ORIGEM.md`](train_model/compara_detectores_torch/ORIGEM.md).
 
-```bash
-git clone --recurse-submodules <repo-url>
-```
-
-Or initialize it after cloning:
-
-```bash
-git submodule update --init --recursive
-```
-
-The expected upstream URL is:
-
-```text
-https://github.com/Inovisao/compara_detectores_torch.git
-```
-
-Before full training, adapt and validate that submodule for this repository's generated cross-fold contract:
+Training contract with the rest of the pipeline:
 
 - `DATASET_ROOT` must point to `dataset/<setup>`, not `dataset/all`.
-- Training must read `fold_N/{train,val,test}` and `filesJSON/fold_N_<split>.json`.
-- Checkpoints must be written under `pesos/<setup>/model_checkpoints/fold_N/<MODEL>/`.
-- Evaluation manifests must be generated under `models/<setup>/fold_N/<MODEL>/`.
-- Any detector-specific dependencies, environment variables, and hyperparameter overrides must be configured inside the submodule environment.
+- Training reads `fold_N/{train,val,test}` and `filesJSON/fold_N_<split>.json`.
+- Checkpoints are written under `pesos/<setup>/model_checkpoints/fold_N/<MODEL>/`.
+- Evaluation manifests are written under `models/<setup>/fold_N/<MODEL>/manifest.json`, the folder `geraResultados.py` reads.
 
-In short: this repository prepares folds and evaluates inference; the external training repository trains the detector backbones and may need local adaptation before training runs cleanly.
+Known gap: `train_model/compara_detectores_torch/src/dataset_contract.py` is imported by the training code but was never versioned upstream (hidden by its `dataset*` ignore rule). Training does not start until that file is added; see [PLAN-0001](docs/implementacoes/PLAN-0001-alinhar-readme-e-codigo.md).
 
 ## Source Dataset
 
@@ -155,7 +135,14 @@ Generate a single setup:
 python main.py --setup asahi_rect --yes
 ```
 
-Methodological rule: only `train` receives letterboxed full images plus patches. `val` and `test` keep original images with YOLO labels normalized by original resolution.
+Methodological rule for sliced setups (`sahi`, `asahi`, `asahi_rect`): only `train` receives letterboxed full images plus patches. `val` and `test` keep original images with YOLO labels normalized by original resolution.
+
+No-slicing baselines (`mode: none`) resize every split (`train`, `val`, `test`) to `tile_size`, keeping the original file stem. `slicing.resize` is required:
+
+- `all_640` uses `resize: direct` (stretched to 640x640, `cv2.INTER_AREA`);
+- `all_640_letterbox` uses `resize: letterbox` (aspect ratio kept, gray 114 padding).
+
+Fold membership comes from the same `seed` and `n_folds`, so baselines share the same train/val/test images as the sliced setups.
 
 Validate the generated dataset contract before training:
 
@@ -165,19 +152,15 @@ python train_model/compara_detectores_torch/scripts/validate_dataset_contract.py
 python train_model/compara_detectores_torch/scripts/validate_dataset_contract.py --root dataset/asahi_rect
 ```
 
-Build the no-slicing baseline from existing fold membership:
+Build the no-slicing baselines:
 
 ```bash
-python scripts/dataset/build_baseline_all_640.py \
-  --source dataset/all \
-  --fold-source dataset/asahi_rect \
-  --output dataset/all_640 \
-  --mode direct
+python main.py --setup all_640 --setup all_640_letterbox --yes
 ```
 
 ## Training
 
-The integrated training entry point comes from the external submodule:
+The training entry point is:
 
 ```text
 train_model/compara_detectores_torch/
@@ -190,25 +173,29 @@ Example training command:
 ```bash
 DATASET_ROOT=dataset/asahi_rect \
 MODEL_CHECKPOINTS_ROOT=pesos/asahi_rect/model_checkpoints \
-EVAL_MODELS_ROOT=models/asahi_rect \
+EVAL_MODELS_ROOT=models \
 MODELS_TO_RUN=YOLOV8,Faster,Detr \
 TILING_MODE=basic \
 python train_model/compara_detectores_torch/src/main.py
 ```
 
+`EVAL_MODELS_ROOT` is the root shared by all setups (`paths.models` in `config.yaml`); the setup folder is appended from `DATASET_ROOT`. Relative paths resolve from the repository root.
+
 The training module accepts model names such as `YOLOV8`, `YOLOV11`, `YOLO26`, `YOLOV5_TPH`, `Faster`, `RetinaNet`, `Detr`, `SSDLite`, and `ViT`.
 
-For multiple YOLO variants in the same setup, rename the raw weights folder after training to the model name used during evaluation, for example:
+Checkpoint and manifest folders use the name listed in `configs/<setup>.yaml` (`models: [...]`):
 
-```text
-pesos/asahi_rect/model_checkpoints/fold_N/YOLOV8N/
-pesos/asahi_rect/model_checkpoints/fold_N/YOLOV8L/
-```
+| Trained model | Folder | Where the name comes from |
+|---|---|---|
+| `YOLOV8`, `YOLOV11`, `YOLO26` | `YOLOV8N`, `YOLOV8L`, `YOLO11S`, ... | initial weights (`YOLOV8_WEIGHTS=yolov8l.pt` -> `YOLOV8L`), or `<MODEL>_MODEL_NAME` |
+| `Faster` | `Faster` | fixed |
+| `Detr` | `Detr` (weights), `detr` (manifest) | fixed |
 
-Then generate evaluation manifests:
+Other detectors (`RetinaNet`, `SSDLite`, `ViT`, `YOLOV5_TPH`) are trained but get no evaluation manifest, because `geraResultados.py` cannot load them. Train two YOLO variants of the same setup in separate runs with different `YOLOV8_WEIGHTS`:
 
 ```bash
-python scripts/maintenance/link_pesos_checkpoints.py
+YOLOV8_WEIGHTS=yolov8n.pt MODELS_TO_RUN=YOLOV8 DATASET_ROOT=dataset/asahi_rect ... python train_model/compara_detectores_torch/src/main.py
+YOLOV8_WEIGHTS=yolov8l.pt MODELS_TO_RUN=YOLOV8 DATASET_ROOT=dataset/asahi_rect ... python train_model/compara_detectores_torch/src/main.py
 ```
 
 The evaluator resolves checkpoints through:
@@ -254,31 +241,25 @@ python geraResultados.py \
   --allow-partial
 ```
 
-Generate plots and statistical analysis:
+Generate plots and statistical analysis (R packages: `ggplot2`, `gridExtra`, `dplyr`, `tidyr`, `Metrics`):
 
 ```bash
 Rscript geraGraficos.R
 ```
 
-## Threshold Dashboard
-
-The HTML dashboard uses precomputed threshold metrics. The protocol is leakage-free: thresholds are selected on `val` and reported on `test`.
-
-```bash
-python scripts/evaluation/collect_raw_detections.py
-python scripts/evaluation/threshold_precompute.py
-python -m http.server 8080
-# Open http://localhost:8080/dashboards/threshold_dashboard.html
-```
+`geraGraficos.R` reads `results/results.csv` and `results/counting.csv`, drops DETR rows, and only plots the labels listed in its `model_levels` (currently `ALL_640`, `SAHI`, `ASAHI`, `ASAHI_RECT` with `YOLOV8N` and `Faster`). Edit that list when adding setups or models.
 
 ## Operational API
 
 The FastAPI app is an auxiliary interface for single-image slicing, inference, reconstruction, and dataset helpers. It is not the main experiment flow: use `python main.py --yes` to generate the cross-fold sliced datasets and `python geraResultados.py` to evaluate trained models.
 
-Start the API:
+The API only uses the Ultralytics YOLO engine, always picks images from `paths.source_dataset`, and the `imgshow` endpoints are placeholders.
+
+Start the API (`src/` must be on the import path):
 
 ```bash
-uvicorn api.api:app --reload
+./run.sh
+# equivalent to: PYTHONPATH=src uvicorn api.api:app --reload
 ```
 
 Example request:
@@ -287,7 +268,7 @@ Example request:
 curl -X POST http://localhost:8000/inference/single_image \
   -H "Content-Type: application/json" \
   -d '{
-    "image_path": "./dataset/all/1.jpg",
+    "image_name": "1.jpg",
     "model_path": "./pesos/sahi/model_checkpoints/fold_1/YOLOV8N/train/weights/best.pt",
     "slicing_mode": "sahi",
     "overlap_ratio": 0.15,
@@ -313,17 +294,12 @@ curl -X POST http://localhost:8000/inference/single_image \
 │   ├── suppression/
 │   ├── inference/
 │   ├── evaluation/
-│   ├── train/
 │   └── config/
 ├── api/
-├── train_model/compara_detectores_torch/
-├── scripts/
-│   ├── dataset/
-│   ├── evaluation/
-│   ├── figures/
-│   ├── maintenance/
-│   └── pipelines/
-├── dashboards/
+├── docs/         # change plans and traceability records
+├── train_model/compara_detectores_torch/   # training code (copied from upstream, see ORIGEM.md)
+├── geraResultados.py   # evaluation
+├── geraGraficos.R      # plots and statistics
 ├── dataset/      # local/Zenodo; do not version in Git
 ├── pesos/        # local/external; heavy checkpoints
 ├── models/       # local/external; generated manifests/checkpoints
@@ -333,9 +309,11 @@ curl -X POST http://localhost:8000/inference/single_image \
 ## Tests
 
 ```bash
-pytest
-pytest -m integration
+pytest                  # unit tests; no dataset or checkpoint needed
+pytest -m integration   # checks generated folds and the manifests/checkpoints geraResultados.py will read
 ```
+
+`pytest.ini` excludes the `integration` marker by default.
 
 ## References
 

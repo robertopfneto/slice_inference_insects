@@ -238,6 +238,12 @@ class AsahiKFoldValidator:
         )
         self._is_asahi = isinstance(self._slicer, Asahi)
         self._is_asahi_rect = isinstance(self._slicer, AsahiRect)
+        self._is_no_slice = isinstance(self._slicer, NoSlice)
+        if self._is_no_slice and slicing_config.resize not in ("direct", "letterbox"):
+            raise ValueError(
+                "slicing_mode 'none' requires resize='direct' or 'letterbox', "
+                f"got {slicing_config.resize!r}"
+            )
         self._rng = np.random.default_rng(seed)
 
         self._coco = self._load_coco()
@@ -503,19 +509,29 @@ class AsahiKFoldValidator:
         return canvas, pad_x, pad_y, scale
 
     def _fi_yolo_lines(
-        self, img_meta: dict, pad_x: int, pad_y: int, scale: float
+        self,
+        img_meta: dict,
+        pad_x: int,
+        pad_y: int,
+        scale: float,
+        scale_xy: Optional[Tuple[float, float]] = None,
     ) -> List[str]:
-        """Convert COCO boxes to normalized YOLO boxes in letterboxed canvas space."""
+        """Convert COCO boxes to normalized YOLO boxes in the resized canvas.
+
+        scale applies to both axes (letterbox); scale_xy overrides it per axis
+        (direct resize).
+        """
         tw, th = self._target_size
+        sx, sy = scale_xy if scale_xy is not None else (scale, scale)
         lines = []
         for ann in self._ann_by_image.get(img_meta["id"], []):
             bx, by, bw, bh = ann["bbox"]
             if bw <= 0 or bh <= 0:
                 continue
-            cx = float(np.clip(((bx + bw / 2) * scale + pad_x) / tw, 0.0, 1.0))
-            cy = float(np.clip(((by + bh / 2) * scale + pad_y) / th, 0.0, 1.0))
-            w_n = float(np.clip(bw * scale / tw, 0.0, 1.0))
-            h_n = float(np.clip(bh * scale / th, 0.0, 1.0))
+            cx = float(np.clip(((bx + bw / 2) * sx + pad_x) / tw, 0.0, 1.0))
+            cy = float(np.clip(((by + bh / 2) * sy + pad_y) / th, 0.0, 1.0))
+            w_n = float(np.clip(bw * sx / tw, 0.0, 1.0))
+            h_n = float(np.clip(bh * sy / th, 0.0, 1.0))
             cls = self._category_map[ann["category_id"]]
             lines.append(f"{cls} {cx:.6f} {cy:.6f} {w_n:.6f} {h_n:.6f}")
         return lines
@@ -610,6 +626,62 @@ class AsahiKFoldValidator:
             annotations_discarded=annotations_original - annotations_kept,
         )
         return annotated, empty, metrics
+
+    # ------------------------------------------------------------------ #
+    # No-slice baselines: every split resized to tile_size                #
+    # ------------------------------------------------------------------ #
+
+    def _write_resized_split(
+        self, images: List[dict], split_dir: str, desc: str = ""
+    ) -> List[ImageMetrics]:
+        """
+        Baseline for slicing_mode 'none' (all_640, all_640_letterbox).
+
+        Train, val and test all receive the whole image resized to tile_size,
+        saved as <stem>.jpg: resize='direct' stretches it (labels keep the
+        original normalized coordinates); resize='letterbox' keeps the aspect
+        ratio and pads with gray 114.
+        """
+        images_dir = os.path.join(split_dir, "images")
+        labels_dir = os.path.join(split_dir, "labels")
+        os.makedirs(images_dir, exist_ok=True)
+        os.makedirs(labels_dir, exist_ok=True)
+        tw, th = self._target_size
+
+        metrics: List[ImageMetrics] = []
+        for img_meta in tqdm(images, desc=f"    {desc}", unit="img", leave=False):
+            src = os.path.join(self.dataset_path, img_meta["file_name"])
+            image = cv2.imread(src)
+            if image is None:
+                continue
+            img_h, img_w = image.shape[:2]
+
+            t0 = time.perf_counter()
+            if self.slicing_config.resize == "letterbox":
+                resized, pad_x, pad_y, scale = self._letterbox(image)
+                lines = self._fi_yolo_lines(img_meta, pad_x, pad_y, scale)
+            else:
+                resized = cv2.resize(image, (tw, th), interpolation=cv2.INTER_AREA)
+                lines = self._fi_yolo_lines(img_meta, 0, 0, 1.0, scale_xy=(tw / img_w, th / img_h))
+            resize_ms = (time.perf_counter() - t0) * 1000
+
+            stem = Path(img_meta["file_name"]).stem
+            cv2.imwrite(os.path.join(images_dir, f"{stem}.jpg"), resized)
+            with open(os.path.join(labels_dir, f"{stem}.txt"), "w") as f:
+                f.write("\n".join(lines))
+
+            n_anns = len(self._ann_by_image.get(img_meta["id"], []))
+            metrics.append(ImageMetrics(
+                image_name=f"{stem}.jpg",
+                width=img_w,
+                height=img_h,
+                tiles_generated=1,
+                slicing_time_ms=resize_ms,
+                annotations_original=n_anns,
+                annotations_kept=len(lines),
+                annotations_discarded=n_anns - len(lines),
+            ))
+        return metrics
 
     # ------------------------------------------------------------------ #
     # Holdout split (val / test): originals without tiling                #
@@ -982,6 +1054,7 @@ class AsahiKFoldValidator:
                 "tile_width": tile_w,
                 "tile_height": tile_h,
                 "overlap_ratio": self.slicing_config.overlap_ratio,
+                "resize": self.slicing_config.resize,
                 "variable_tile_size": False,
                 "tiles_are_primary_samples": True,
                 "requires_reconstruction": False,
@@ -1115,13 +1188,17 @@ class AsahiKFoldValidator:
         val_dir = os.path.join(fold_dir, "val")
         test_dir = os.path.join(fold_dir, "test")
 
-        train_metrics = self._process_split(
+        if self._is_no_slice:
+            write_train = write_holdout = self._write_resized_split
+        else:
+            write_train, write_holdout = self._process_split, self._write_holdout_split
+        train_metrics = write_train(
             train_images, train_dir, f"fold {fold_index} train"
         )
-        val_metrics = self._write_holdout_split(
+        val_metrics = write_holdout(
             val_images, val_dir, f"fold {fold_index} val  "
         )
-        test_metrics = self._write_holdout_split(
+        test_metrics = write_holdout(
             test_images or [], test_dir, f"fold {fold_index} test "
         )
         self._write_split_coco_from_yolo(fold_index, "train", train_dir)
@@ -1176,7 +1253,7 @@ class AsahiKFoldValidator:
                 if stats is None:
                     raise FileNotFoundError(
                         f"fold_{fold_index}_stats.json not found in {self.output_root} — "
-                        f"run scripts/dataset/reconstruct_fold_stats.py first."
+                        "regenerate the dataset with resume_from=1."
                     )
                 print(f"[Fold {fold_index}/{self.n_splits}] Skipping (loaded from disk).")
                 for m in stats.train_metrics + stats.val_metrics + stats.test_metrics:
